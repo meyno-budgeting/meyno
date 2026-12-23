@@ -2,7 +2,8 @@
 
 Personal budgeting/transaction tracker. Python 3.14–3.15, SQLAlchemy 2.1 ORM on SQLite,
 Pydantic for schemas, Alembic for migrations. `uv` manages the environment; Ruff lints
-and formats (no mypy). A PySide6 GUI is planned — `src/meyno/gui/` is currently empty.
+and formats (no mypy). A PySide6 GUI is planned (not yet started; `src/meyno/gui/`
+does not exist yet).
 
 ## Commands
 
@@ -51,9 +52,9 @@ Models in `database/models.py`: `Account`, `Category`, `Payee`, `Transaction`,
    There is **no `DATABASE_URL` environment variable override** — the name in the
    code is a module constant. To change the location, edit the constant.
    (`.gitignore` excludes `*.db`; the file at repo root is a local artifact.)
-2. **`meyno` CLI is declared but not implemented.** pyproject.toml has
-   `meyno = "meyno:main"`, but no `main()` function exists yet. Don't assume the
-   console script works.
+2. **No `meyno` CLI entrypoint exists.** The `meyno = "meyno:main"` script was
+   declared in pyproject.toml but `main()` never existed; the broken declaration
+   has been removed. Re-add it once a real entrypoint (e.g. the GUI) exists.
 3. **Foreign keys are off by default in SQLite.** Integrity depends on the
    `PRAGMA Foreign_keys=ON` event listener registered on the engine in
    `connection.py`. Code paths that open their own SQLite connections bypass it.

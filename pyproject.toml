@@ -1,7 +1,7 @@
 [project]
 name = "meyno"
 version = "0.1.0"
-description = "Add your description here"
+description = "Personal budgeting and transaction tracker"
 readme = "README.md"
 authors = [
     { name = "ChaoticDefense", email = "supersonicseven@gmail.com" }
@@ -14,9 +14,6 @@ dependencies = [
     "sqlalchemy>=2.1,<2.2",
     "uuid6>=2025.0.0",
 ]
-
-[project.scripts]
-meyno = "meyno:main"
 
 [build-system]
 requires = ["uv_build>=0.12.3,<0.13.0"]
