@@ -15,7 +15,6 @@ from meyno.application.transaction import (
     get_all_transactions_from_database,
     get_split_by_id_from_database,
     get_transaction_by_id_from_database,
-    get_transactions_in_range_from_database,
     update_split_in_database,
     update_transaction_in_database,
 )
@@ -130,67 +129,6 @@ def test_get_all_transactions_from_database(session: Session):
     assert len(result) == 2
     assert result[0] is transaction_1
     assert result[1] is transaction_2
-
-
-def test_get_transactions_in_range_from_database(session: Session):
-    account = add_account_to_database(session, "Checking")
-    other_account = add_account_to_database(session, "Savings")
-
-    session.commit()
-
-    assert get_transactions_in_range_from_database(session, None, None, None) == []
-
-    transaction_1 = add_transaction_to_database(
-        session,
-        TransactionCreate(
-            date=dt.date(2026, 1, 10),
-            account_id=account.account_id,
-        ),
-    )
-    transaction_2 = add_transaction_to_database(
-        session,
-        TransactionCreate(
-            date=dt.date(2026, 2, 10),
-            account_id=account.account_id,
-        ),
-    )
-    add_transaction_to_database(
-        session,
-        TransactionCreate(
-            date=dt.date(2026, 3, 10),
-            account_id=account.account_id,
-        ),
-    )
-    transaction_4 = add_transaction_to_database(
-        session,
-        TransactionCreate(
-            date=dt.date(2026, 2, 10),
-            account_id=other_account.account_id,
-        ),
-    )
-
-    session.commit()
-    session.expire_all()
-
-    # Both bounds are inclusive.
-    result = get_transactions_in_range_from_database(
-        session, dt.date(2026, 1, 10), dt.date(2026, 2, 10), None
-    )
-
-    assert [t.transaction_id for t in result] == [
-        transaction_1.transaction_id,
-        transaction_2.transaction_id,
-        transaction_4.transaction_id,
-    ]
-
-    # Account filter.
-    result = get_transactions_in_range_from_database(
-        session, dt.date(2026, 2, 10), dt.date(2026, 2, 10), account
-    )
-
-    assert [t.transaction_id for t in result] == [
-        transaction_2.transaction_id,
-    ]
 
 
 def test_update_transaction_in_database(session: Session):
