@@ -17,6 +17,7 @@ from meyno.controller.transaction import (
     get_all_transactions,
     get_all_transactions_for_account,
     get_transaction_by_id,
+    get_transactions_in_range,
     update_split,
     update_transaction,
 )
@@ -260,6 +261,32 @@ def test_get_all_transactions_for_account(session: Session):
     assert len(result) == 2
     assert result[0] is transaction_1
     assert result[1] is transaction_2
+
+
+def test_get_transactions_in_range(session: Session):
+    account = add_account(session, "Checking")
+
+    assert get_transactions_in_range(session, None, None, None) == []
+
+    for transaction_date in (
+        dt.date(2026, 1, 10),
+        dt.date(2026, 2, 10),
+        dt.date(2026, 3, 10),
+    ):
+        add_transaction(
+            session,
+            TransactionCreate(
+                date=transaction_date,
+                account_id=account.account_id,
+            ),
+        )
+
+    result = get_transactions_in_range(
+        session, dt.date(2026, 2, 1), dt.date(2026, 2, 28), account
+    )
+
+    assert len(result) == 1
+    assert result[0].date == dt.date(2026, 2, 10)
 
 
 def test_updating_transfer_with_splits(session: Session):

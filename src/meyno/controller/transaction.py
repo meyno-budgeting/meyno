@@ -1,3 +1,4 @@
+import datetime as dt
 import uuid
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ from meyno.application.transaction import (
     get_all_transactions_for_account_from_database,
     get_all_transactions_from_database,
     get_transaction_by_id_from_database,
+    get_transactions_in_range_from_database,
     update_split_in_database,
     update_transaction_in_database,
 )
@@ -107,6 +109,17 @@ def get_all_transactions_for_account(
 ) -> list[Transaction]:
 
     return get_all_transactions_for_account_from_database(session, account)
+
+
+def get_transactions_in_range(
+    session: Session,
+    start_date: dt.date | None = None,
+    end_date: dt.date | None = None,
+    account: Account | None = None,
+) -> list[Transaction]:
+    return get_transactions_in_range_from_database(
+        session, start_date, end_date, account
+    )
 
 
 def update_transaction(

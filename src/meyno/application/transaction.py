@@ -1,3 +1,4 @@
+import datetime as dt
 import uuid
 from typing import TYPE_CHECKING
 
@@ -37,6 +38,34 @@ def get_all_transactions_for_account_from_database(
             select(Transaction)
             .where(Transaction.account_id == account.account_id)
             .order_by(Transaction.date, Transaction.transaction_id)
+        )
+    )
+
+
+def get_transactions_in_range_from_database(
+    session: Session,
+    start_date: dt.date | None = None,
+    end_date: dt.date | None = None,
+    account: Account | None = None,
+) -> list[Transaction]:
+    """
+    Transactions within an inclusive date range, optionally one account.
+
+    Ordered by date, then transaction id, matching the existing list
+    queries.
+    """
+    statement = select(Transaction)
+
+    if account is not None:
+        statement = statement.where(Transaction.account_id == account.account_id)
+    if start_date is not None:
+        statement = statement.where(Transaction.date >= start_date)
+    if end_date is not None:
+        statement = statement.where(Transaction.date <= end_date)
+
+    return list(
+        session.scalars(
+            statement.order_by(Transaction.date, Transaction.transaction_id)
         )
     )
 
