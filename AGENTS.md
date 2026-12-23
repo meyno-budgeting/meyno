@@ -1,6 +1,6 @@
 # Agent Notes: meyno
 
-Personal budgeting/transaction tracker. Python 3.12–3.14, SQLAlchemy 2.1 ORM on SQLite,
+Personal budgeting/transaction tracker. Python 3.14–3.15, SQLAlchemy 2.1 ORM on SQLite,
 Pydantic for schemas, Alembic for migrations. `uv` manages the environment; Ruff lints
 and formats (no mypy). A PySide6 GUI is planned — `src/meyno/gui/` is currently empty.
 
@@ -11,7 +11,7 @@ uv run pytest                          # run test suite
 uv run pytest tests/database/test_x.py # single file
 uv run ruff check .                    # lint
 uv run ruff format                     # format
-nox                                    # full test matrix: pytest on Python 3.12, 3.13, 3.14
+nox                                    # test on Python 3.14 (3.15 allowed but untested until PySide6 6.13)
 uv run alembic upgrade head            # apply migrations
 uv run alembic revision --autogenerate -m "describe change"  # new migration
 ```
