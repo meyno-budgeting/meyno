@@ -39,3 +39,17 @@ class InvalidTransferCreateError(TransactionError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+
+class InvalidTransactionUpdateError(TransactionError):
+    """Raised when a TransactionUpdate has invalid data"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+
+
+class InvalidTransactionSplitUpdateError(TransactionError):
+    """Raised when a TransactionSplitUpdate has invalid data"""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
