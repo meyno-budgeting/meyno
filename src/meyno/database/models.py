@@ -4,7 +4,7 @@ import uuid
 from datetime import date
 
 import uuid6
-from sqlalchemy import CheckConstraint, Date, ForeignKey, Integer, String, Uuid
+from sqlalchemy import CheckConstraint, Date, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from meyno.database.base import Base
@@ -132,6 +132,10 @@ class Transaction(Base):
             "transfer_transaction_id IS NULL OR transfer_transaction_id != transaction_id",
             name="ck_transaction_transfer_not_self",
         ),
+        Index("ix_transaction_account_id", "account_id"),
+        Index("ix_transaction_date", "date"),
+        Index("ix_transaction_payee_id", "payee_id"),
+        Index("ix_transaction_transfer_transaction_id", "transfer_transaction_id"),
     )
 
     @property
@@ -184,6 +188,11 @@ class TransactionSplit(Base):
     )
 
     amount: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    __table_args__ = (
+        Index("ix_transaction_split_transaction_id", "transaction_id"),
+        Index("ix_transaction_split_category_id", "category_id"),
+    )
 
     ## Relationships
     transaction: Mapped[Transaction] = relationship(back_populates="splits")
