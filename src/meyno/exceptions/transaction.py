@@ -27,13 +27,6 @@ class TransferConversionError(TransactionError):
         super().__init__("Transaction is already not a transfer")
 
 
-class TransferOtherSideNotFoundError(TransactionError):
-    """Raised when a transaction is already not a transfer"""
-
-    def __init__(self) -> None:
-        super().__init__("Could not find other side of transfer")
-
-
 class InvalidTransactionError(TransactionError):
     """Raised when a transaction or transfer is invalid after creating or updating"""
 

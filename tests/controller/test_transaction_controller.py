@@ -792,3 +792,102 @@ def test_delete_last_split(session: Session):
 
     assert len(transaction.splits) == 1
     assert transaction.amount == -200
+
+
+def test_update_transfer_rejects_account_change(session: Session):
+    checking = add_account(session, "Checking")
+    savings = add_account(session, "Savings")
+    cash = add_account(session, "Cash")
+
+    transfer = add_transfer(
+        session,
+        TransferCreate(
+            left_side_account_id=checking.account_id,
+            right_side_account_id=savings.account_id,
+            amount=1000,
+        ),
+    )
+
+    with pytest.raises(InvalidTransactionError, match="Cannot change the account"):
+        update_transaction(
+            session, transfer, TransactionUpdate(account_id=cash.account_id)
+        )
+
+    session.expire_all()
+
+    stored = get_transaction_by_id(session, transfer.transaction_id)
+
+    assert stored.account_id == checking.account_id
+    assert stored.transfer_other_side.account_id == savings.account_id
+
+
+def test_update_transaction_clears_payee(session: Session):
+    account = add_account(session, "Checking")
+    payee = add_payee(session, "Walmart")
+
+    transaction = add_transaction(
+        session,
+        TransactionCreate(
+            account_id=account.account_id,
+            amount=1000,
+            payee_id=payee.payee_id,
+        ),
+    )
+
+    update_transaction(session, transaction, TransactionUpdate(payee_id=None))
+
+    session.expire_all()
+
+    stored = get_transaction_by_id(session, transaction.transaction_id)
+
+    assert stored.payee_id is None
+
+
+def test_update_transaction_clears_notes(session: Session):
+    account = add_account(session, "Checking")
+
+    transaction = add_transaction(
+        session,
+        TransactionCreate(
+            account_id=account.account_id,
+            amount=1000,
+            notes="Some note",
+        ),
+    )
+
+    update_transaction(session, transaction, TransactionUpdate(notes=None))
+
+    session.expire_all()
+
+    stored = get_transaction_by_id(session, transaction.transaction_id)
+
+    assert stored.notes is None
+
+
+def test_update_split_clears_category(session: Session):
+    account = add_account(session, "Checking")
+    groceries = add_category(session, "Groceries")
+
+    transaction = add_transaction(
+        session,
+        TransactionCreate(
+            account_id=account.account_id,
+            amount=-500,
+            splits=[
+                TransactionSplitCreate(
+                    amount=-500,
+                    category_id=groceries.category_id,
+                ),
+            ],
+        ),
+    )
+
+    update_split(
+        session, transaction.splits[0], TransactionSplitUpdate(category_id=None)
+    )
+
+    session.expire_all()
+
+    stored = get_transaction_by_id(session, transaction.transaction_id)
+
+    assert stored.splits[0].category_id is None

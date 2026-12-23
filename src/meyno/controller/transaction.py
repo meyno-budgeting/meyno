@@ -284,16 +284,23 @@ def _handle_transaction_update(
 ) -> None:
 
     if transaction.transfer_other_side is not None:
+        if update_data.account_id is not None:
+            raise InvalidTransactionError(
+                "Cannot change the account of a transfer. "
+                "Delete the transfer and create a new one instead."
+            )
+
         other_side = transaction.transfer_other_side
 
-        other_update = TransactionUpdate(
-            date=update_data.date,
-            payee_id=update_data.payee_id,
-            amount=-update_data.amount if update_data.amount is not None else None,
-            notes=update_data.notes,
-        )
+        other_fields: dict[str, object] = {}
+        for field in ("date", "payee_id", "notes"):
+            if field in update_data.model_fields_set:
+                other_fields[field] = getattr(update_data, field)
 
-        update_transaction_in_database(other_side, other_update)
+        if update_data.amount is not None:
+            other_fields["amount"] = -update_data.amount
+
+        update_transaction_in_database(other_side, TransactionUpdate(**other_fields))
 
         return
 

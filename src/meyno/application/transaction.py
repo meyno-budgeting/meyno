@@ -22,7 +22,11 @@ def get_transaction_by_id_from_database(
 
 
 def get_all_transactions_from_database(session: Session) -> list[Transaction]:
-    return list(session.scalars(select(Transaction)))
+    return list(
+        session.scalars(
+            select(Transaction).order_by(Transaction.date, Transaction.transaction_id)
+        )
+    )
 
 
 def get_all_transactions_for_account_from_database(
@@ -30,7 +34,9 @@ def get_all_transactions_for_account_from_database(
 ) -> list[Transaction]:
     return list(
         session.scalars(
-            select(Transaction).where(Transaction.account_id == account.account_id)
+            select(Transaction)
+            .where(Transaction.account_id == account.account_id)
+            .order_by(Transaction.date, Transaction.transaction_id)
         )
     )
 
@@ -64,13 +70,13 @@ def update_transaction_in_database(
     if update.account_id is not None:
         transaction.account_id = update.account_id
 
-    if update.payee_id is not None:
+    if "payee_id" in update.model_fields_set:
         transaction.payee_id = update.payee_id
 
     if update.amount is not None:
         transaction.amount = update.amount
 
-    if update.notes is not None:
+    if "notes" in update.model_fields_set:
         transaction.notes = update.notes
 
     if update.splits is not None:
@@ -119,7 +125,7 @@ def update_split_in_database(
     if update_data.amount is not None:
         split.amount = update_data.amount
 
-    if update_data.category_id is not None:
+    if "category_id" in update_data.model_fields_set:
         split.category_id = update_data.category_id
 
     return split
