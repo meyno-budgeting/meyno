@@ -24,6 +24,7 @@ dev = [
     "nox",
     "pytest>=9.0,<10.0",
     "pytest-cov>=7.1,<8.0",
+    "pytest-qt>=4.5,<5.0",
     "ruff",
 ]
 
