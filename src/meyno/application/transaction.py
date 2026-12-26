@@ -58,8 +58,10 @@ def get_transactions_in_range_from_database(
 
     if account is not None:
         statement = statement.where(Transaction.account_id == account.account_id)
+
     if start_date is not None:
         statement = statement.where(Transaction.date >= start_date)
+
     if end_date is not None:
         statement = statement.where(Transaction.date <= end_date)
 
