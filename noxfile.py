@@ -7,6 +7,5 @@ nox.options.default_venv_backend = "uv"
 # PySide6 supports it beyond "initial support" (expected in 6.13).
 @nox.session(python=["3.14"])
 def tests(session: nox.Session) -> None:
-    session.install(".")
-    session.install("pytest", "pytest-cov")
+    session.run("uv", "sync", "--active", "--frozen", "--quiet", external=True)
     session.run("pytest")
