@@ -37,13 +37,18 @@ def select_account(window: RegisterWindow, name: str) -> None:
         if item.text() == name:
             item.setSelected(True)
             return
+
     raise AssertionError(f"account {name!r} not found in sidebar")
 
 
 def cell(window: RegisterWindow, row: int, column: int) -> str:
-    item = window.register_table.item(row, column)
-    assert item is not None
-    return item.text()
+    value = window.register_model.data(window.register_model.index(row, column))
+    assert isinstance(value, str)
+    return value
+
+
+def row_count(window: RegisterWindow) -> int:
+    return window.register_model.rowCount()
 
 
 def sidebar_balance(item: QListWidgetItem) -> str | None:
@@ -51,11 +56,13 @@ def sidebar_balance(item: QListWidgetItem) -> str | None:
     widget = item.listWidget().itemWidget(item)
     if widget is None:
         return None
+
     labels = [
         label.text()
         for label in widget.findChildren(QLabel)
         if label.objectName() == "account_balance"
     ]
+
     return labels[0] if labels else None
 
 
@@ -64,18 +71,21 @@ def test_sidebar_lists_accounts_with_balances_and_net_worth(
 ) -> None:
     checking = add_account(session, "Checking")
     savings = add_account(session, "Savings")
+
     add_transaction(
         session,
         TransactionCreate(
             date=dt.date(2026, 12, 1), account_id=checking.account_id, amount=10000
         ),
     )
+
     add_transaction(
         session,
         TransactionCreate(
             date=dt.date(2026, 12, 1), account_id=savings.account_id, amount=5000
         ),
     )
+
     add_transaction(
         session,
         TransactionCreate(
@@ -89,6 +99,7 @@ def test_sidebar_lists_accounts_with_balances_and_net_worth(
         window.account_list.item(index).text()
         for index in range(window.account_list.count())
     ]
+
     assert names == ["All Accounts", "Checking", "Savings"]
     assert window.networth_value.text() == "$80.00"
 
@@ -99,6 +110,7 @@ def test_sidebar_lists_accounts_with_balances_and_net_worth(
         )
         for index in range(window.account_list.count())
     }
+
     assert balances == {
         "All Accounts": None,
         "Checking": "$100.00",
@@ -109,11 +121,13 @@ def test_sidebar_lists_accounts_with_balances_and_net_worth(
     savings_item = window.account_list.item(2)
     savings_widget = savings_item.listWidget().itemWidget(savings_item)
     assert savings_widget is not None
+
     negative_labels = [
         label
         for label in savings_widget.findChildren(QLabel)
         if label.objectName() == "account_balance"
     ]
+
     assert negative_labels
     assert "color" in negative_labels[0].styleSheet()
 
@@ -132,6 +146,7 @@ def test_register_running_balance_newest_first(session, qtbot: QtBot) -> None:
             payee_id=employer.payee_id,
         ),
     )
+
     add_transaction(
         session,
         TransactionCreate(
@@ -162,15 +177,49 @@ def test_register_running_balance_newest_first(session, qtbot: QtBot) -> None:
     assert cell(window, 1, COL_BALANCE) == "100.00"
 
 
+def test_selection_id_clears_when_row_leaves_view(session, qtbot: QtBot) -> None:
+    checking = add_account(session, "Checking")
+    add_account(session, "Savings")
+
+    add_transaction(
+        session,
+        TransactionCreate(
+            date=dt.date(2026, 12, 1),
+            account_id=checking.account_id,
+            amount=1000,
+        ),
+    )
+
+    window = make_window(session, qtbot)
+    select_account(window, "Checking")
+
+    selection = window.register_table.selectionModel()
+    window.register_table.selectRow(0)
+    assert window._selected_transaction_id is not None
+
+    # Switching to an account that lacks the transaction leaves no visible
+    # selection, so the tracked id must clear — and not resurrect the row
+    # when the user switches back.
+    select_account(window, "Savings")
+    assert window._selected_transaction_id is None
+    assert selection.selectedRows() == []
+
+    select_account(window, "Checking")
+    assert selection.selectedRows() == []
+    assert window._selected_transaction_id is None
+
+
 def test_all_accounts_view_hides_balance_column(session, qtbot: QtBot) -> None:
     checking = add_account(session, "Checking")
     savings = add_account(session, "Savings")
+
     add_transaction(
         session,
         TransactionCreate(
             date=dt.date(2026, 12, 1), account_id=checking.account_id, amount=1000
         ),
     )
+
     add_transaction(
         session,
         TransactionCreate(
@@ -191,6 +240,7 @@ def test_all_accounts_view_hides_balance_column(session, qtbot: QtBot) -> None:
 def test_transfer_rows_label_the_other_account(session, qtbot: QtBot) -> None:
     checking = add_account(session, "Checking")
     savings = add_account(session, "Savings")
+
     add_transfer(
         session,
         TransferCreate(
@@ -234,13 +284,13 @@ def test_split_rows_expand_on_double_click(session, qtbot: QtBot) -> None:
     window = make_window(session, qtbot)
     select_account(window, "Checking")
 
-    assert window.register_table.rowCount() == 1
+    assert row_count(window) == 1
     assert cell(window, 0, COL_CATEGORY) == "Split (2)"
 
-    index = window.register_table.model().index(0, 0)
+    index = window.register_model.index(0, 0)
     window.register_table.doubleClicked.emit(index)
 
-    assert window.register_table.rowCount() == 3
+    assert row_count(window) == 3
     assert cell(window, 1, COL_CATEGORY).strip() in ("Rent", "Coffee")
     assert cell(window, 1, COL_AMOUNT) in ("-40.00", "-30.00")
     assert cell(window, 2, COL_CATEGORY).strip() in ("Rent", "Coffee")
@@ -249,9 +299,9 @@ def test_split_rows_expand_on_double_click(session, qtbot: QtBot) -> None:
     assert cell(window, 1, COL_PAYEE) == ""
 
     # Double-click again to collapse.
-    index = window.register_table.model().index(0, 0)
+    index = window.register_model.index(0, 0)
     window.register_table.doubleClicked.emit(index)
-    assert window.register_table.rowCount() == 1
+    assert row_count(window) == 1
 
 
 def test_type_filter(session, qtbot: QtBot) -> None:
@@ -273,12 +323,12 @@ def test_type_filter(session, qtbot: QtBot) -> None:
     select_account(window, "Checking")
 
     window.type_combo.setCurrentIndex(TYPE_INCOME)
-    assert window.register_table.rowCount() == 1
+    assert row_count(window) == 1
     assert cell(window, 0, COL_AMOUNT) == "10.00"
     assert window.count_label.text() == "1 item"
 
     window.type_combo.setCurrentIndex(TYPE_EXPENSE)
-    assert window.register_table.rowCount() == 1
+    assert row_count(window) == 1
     assert cell(window, 0, COL_AMOUNT) == "-2.50"
 
 
@@ -301,15 +351,15 @@ def test_date_filter_is_inclusive_and_clearable(session, qtbot: QtBot) -> None:
     select_account(window, "Checking")
 
     window.date_from.setDate(QDate(2026, 12, 2))
-    assert window.register_table.rowCount() == 1
+    assert row_count(window) == 1
     assert cell(window, 0, COL_DATE) == "12/02/26"
 
     window.date_from.setDate(QDate(2026, 12, 1))
-    assert window.register_table.rowCount() == 2
+    assert row_count(window) == 2
 
     window.btn_clear_dates.click()
     assert window.date_from.date() == QDate(1900, 1, 1)
-    assert window.register_table.rowCount() == 2
+    assert row_count(window) == 2
 
 
 def test_date_filter_anchors_running_balance(session, qtbot: QtBot) -> None:
@@ -332,7 +382,7 @@ def test_date_filter_anchors_running_balance(session, qtbot: QtBot) -> None:
 
     # Only December shown: the balance must still account for November.
     window.date_from.setDate(QDate(2026, 12, 1))
-    assert window.register_table.rowCount() == 1
+    assert row_count(window) == 1
     assert cell(window, 0, COL_BALANCE) == "40.00"
 
 
@@ -350,7 +400,7 @@ def test_inverted_date_range_shows_nothing(session, qtbot: QtBot) -> None:
 
     window.date_from.setDate(QDate(2026, 12, 2))
     window.date_to.setDate(QDate(2026, 12, 1))
-    assert window.register_table.rowCount() == 0
+    assert row_count(window) == 0
     assert window.count_label.text() == "0 items"
 
 

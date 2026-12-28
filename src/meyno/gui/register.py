@@ -1,9 +1,14 @@
 """
-Quicken-style read-only register window.
+Quicken-style register window.
 
 Built on top of the generated ``ui_register`` module (compiled from
 ``register.ui``), so the layout stays editable in Qt Designer:
 ``uv run pyside6-uic src/meyno/gui/register.ui -o src/meyno/gui/ui_register.py``.
+
+The register table is model/view: a ``QTableView`` (declared in the .ui)
+driven by ``RegisterModel``. The model owns the display state — type filter,
+split expansion, cell formatting — while the window owns data access, the
+sidebar/header chrome, and selection.
 """
 
 from __future__ import annotations
@@ -13,15 +18,20 @@ import uuid
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QDate,
+    QModelIndex,
+    QObject,
+    Qt,
+)
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidgetItem,
     QMainWindow,
-    QTableWidget,
-    QTableWidgetItem,
+    QTableView,
     QWidget,
 )
 
@@ -34,7 +44,6 @@ from meyno.gui.ui_register import Ui_MainWindow
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from PySide6.QtCore import QModelIndex
     from PySide6.QtWidgets import QDateEdit
     from sqlalchemy.orm import Session
 
@@ -57,6 +66,9 @@ TYPE_INCOME = 1
 TYPE_EXPENSE = 2
 
 SPLIT_ROW_COLOR = QColor("#dce8f5")
+
+ROW_TRANSACTION = "transaction"
+ROW_SPLIT = "split"
 
 
 @dataclass(frozen=True)
@@ -82,8 +94,207 @@ class RowDisplay:
     balance: int | None
 
 
+@dataclass(frozen=True)
+class DisplayRow:
+    """
+    A single rendered table row.
+
+    ``kind`` distinguishes transaction rows from split lines, which are
+    non-selectable; ``transaction_id`` is None on split lines so they are
+    inert for selection and expansion; ``cells`` holds pre-formatted text,
+    one per column, in column order.
+    """
+
+    kind: str
+    transaction_id: uuid.UUID | None
+    cells: tuple[str, str, str, str, str, str]
+
+
+class RegisterModel(QAbstractTableModel):
+    """
+    Display model for the register table.
+
+    Takes raw rows (oldest-first, in balance-accumulation order) and exposes
+    them newest-first with the type filter and split expansion applied and
+    all cells formatted for display.
+    """
+
+    HEADERS = ("Date", "Payee", "Category", "Amount", "Balance", "Notes")
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._rows: list[RowDisplay] = []
+        self._display: list[DisplayRow] = []
+        self._type_mode = TYPE_ANY
+        self._expanded: set[uuid.UUID] = set()
+
+    # ------------------------------------------------------------------
+    # State
+    # ------------------------------------------------------------------
+
+    def set_rows(self, rows: list[RowDisplay]) -> None:
+        """Replace the raw rows; expansion state resets with new data."""
+        self.beginResetModel()
+        self._rows = list(rows)
+        self._expanded.clear()
+        self._rebuild()
+        self.endResetModel()
+
+    def set_type_mode(self, mode: int) -> None:
+        """Apply a type filter: TYPE_ANY, TYPE_INCOME, or TYPE_EXPENSE."""
+        self._type_mode = mode
+        self._rebuild_with_reset()
+
+    def toggle_expansion(self, transaction_id: uuid.UUID) -> None:
+        """Expand or collapse the split lines of a transaction."""
+        if transaction_id in self._expanded:
+            self._expanded.discard(transaction_id)
+        else:
+            self._expanded.add(transaction_id)
+        self._rebuild_with_reset()
+
+    # ------------------------------------------------------------------
+    # QAbstractTableModel interface
+    # ------------------------------------------------------------------
+
+    def rowCount(self, parent: QModelIndex | None = None) -> int:  # noqa: N802
+        if parent is not None and parent.isValid():
+            return 0
+
+        return len(self._display)
+
+    def columnCount(self, parent: QModelIndex | None = None) -> int:  # noqa: N802
+        if parent is not None and parent.isValid():
+            return 0
+        return len(self.HEADERS)
+
+    def headerData(  # noqa: N802
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: Qt.ItemDataRole = Qt.ItemDataRole.DisplayRole,
+    ) -> str | None:
+        # PySide6's C++ dispatch always passes ``role``; honor it so only
+        # DisplayRole yields a header string.
+        if role != Qt.ItemDataRole.DisplayRole:
+            return None
+
+        if orientation == Qt.Orientation.Horizontal and 0 <= section < len(
+            self.HEADERS
+        ):
+            return self.HEADERS[section]
+
+        return None
+
+    def data(
+        self,
+        index: QModelIndex,
+        role: Qt.ItemDataRole = Qt.ItemDataRole.DisplayRole,
+    ) -> object:
+        if not index.isValid() or not (
+            0 <= index.row() < len(self._display)
+            and 0 <= index.column() < len(self.HEADERS)
+        ):
+            return None
+        row = self._display[index.row()]
+        if role == Qt.ItemDataRole.DisplayRole:
+            return row.cells[index.column()]
+        if (
+            role == Qt.ItemDataRole.TextAlignmentRole
+            and index.column() in (COL_AMOUNT, COL_BALANCE)
+            and row.cells[index.column()]
+        ):
+            return int(Qt.AlignmentFlag.AlignRight)
+
+        if role == Qt.ItemDataRole.BackgroundRole and row.kind == ROW_SPLIT:
+            return SPLIT_ROW_COLOR
+
+        return None
+
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        # Split lines are display-only: they cannot be selected, so the
+        # selection always maps to a real transaction.
+        if (
+            index.isValid()
+            and 0 <= index.row() < len(self._display)
+            and self._display[index.row()].kind == ROW_SPLIT
+        ):
+            return Qt.ItemFlag.ItemIsEnabled
+
+        return Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+
+    # ------------------------------------------------------------------
+    # Lookups
+    # ------------------------------------------------------------------
+
+    def transaction_id_at(self, row: int) -> uuid.UUID | None:
+        """The id of the transaction owning this row, None for split lines."""
+        if 0 <= row < len(self._display):
+            return self._display[row].transaction_id
+
+        return None
+
+    def transaction_count(self) -> int:
+        """Number of visible transactions; split lines are not counted."""
+        return sum(1 for row in self._display if row.kind == ROW_TRANSACTION)
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+
+    def _rebuild_with_reset(self) -> None:
+        self.beginResetModel()
+        self._rebuild()
+        self.endResetModel()
+
+    def _rebuild(self) -> None:
+        # Rows are stored oldest-first (query order, balance running
+        # forward); displayed newest-first, Quicken-style.
+        display: list[DisplayRow] = []
+        for row in reversed(self._rows):
+            if not self._matches_type(row):
+                continue
+            display.append(self._parent_row(row))
+            if row.is_split and row.transaction_id in self._expanded:
+                for split in row.splits:
+                    display.append(self._split_row(split))
+        self._display = display
+
+    def _matches_type(self, row: RowDisplay) -> bool:
+        if self._type_mode == TYPE_INCOME:
+            return row.amount > 0
+        if self._type_mode == TYPE_EXPENSE:
+            return row.amount < 0
+        return True
+
+    @staticmethod
+    def _parent_row(row: RowDisplay) -> DisplayRow:
+        category = f"Split ({len(row.splits)})" if row.is_split else row.category
+        return DisplayRow(
+            kind=ROW_TRANSACTION,
+            transaction_id=row.transaction_id,
+            cells=(
+                format_date(row.date),
+                row.payee,
+                category,
+                format_amount(row.amount),
+                "" if row.balance is None else format_amount(row.balance),
+                row.notes,
+            ),
+        )
+
+    @staticmethod
+    def _split_row(split: SplitDisplay) -> DisplayRow:
+        # Indented category plus amount, matching Quicken's split lines.
+        return DisplayRow(
+            kind=ROW_SPLIT,
+            transaction_id=None,
+            cells=("", "", f"  {split.category}", format_amount(split.amount), "", ""),
+        )
+
+
 class RegisterWindow(Ui_MainWindow, QMainWindow):
-    """Quicken-style register: account sidebar plus a read-only transaction table."""
+    """Quicken-style register: account sidebar plus a transaction table."""
 
     def __init__(self, session_factory: Callable[[], Session]) -> None:
         super().__init__()
@@ -91,11 +302,17 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
 
         self.session_factory = session_factory
         self._selected_account_id: uuid.UUID | None = None
-        self._rows: list[RowDisplay] = []
-        self._expanded: set[uuid.UUID] = set()
+        self._selected_transaction_id: uuid.UUID | None = None
+        # True while a refresh drives the view; selection changes that happen
+        # as a side effect of the model reset must not be mistaken for user
+        # input (a reset fires selectionChanged, which would clobber the id
+        # we are about to restore).
+        self._refreshing = False
+
+        self.register_model = RegisterModel(self)
 
         self._init_date_edits()
-        self._init_table()
+        self._init_view()
         self._connect_signals()
 
         self.refresh_accounts()
@@ -111,19 +328,16 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
             edit.setMinimumDate(_ANY_DATE)
             edit.setDate(_ANY_DATE)
 
-    def _init_table(self) -> None:
-        table = self.register_table
-        table.setColumnCount(6)
-        table.setHorizontalHeaderLabels(
-            ["Date", "Payee", "Category", "Amount", "Balance", "Notes"]
-        )
-        table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        table.setAlternatingRowColors(True)
-        table.verticalHeader().setVisible(False)
-        table.horizontalHeader().setStretchLastSection(True)
+    def _init_view(self) -> None:
+        view = self.register_table
+        view.setModel(self.register_model)
+        view.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        view.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        view.setAlternatingRowColors(True)
+        view.verticalHeader().setVisible(False)
+        view.horizontalHeader().setStretchLastSection(True)
         for column, width in enumerate((90, 200, 200, 110, 110)):
-            table.setColumnWidth(column, width)
+            view.setColumnWidth(column, width)
 
     def _connect_signals(self) -> None:
         self.account_list.itemSelectionChanged.connect(
@@ -131,9 +345,12 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
         )
         self.date_from.dateChanged.connect(lambda _date: self._on_date_changed())
         self.date_to.dateChanged.connect(lambda _date: self._on_date_changed())
-        self.type_combo.currentIndexChanged.connect(lambda _index: self._render())
+        self.type_combo.currentIndexChanged.connect(self._on_type_changed)
         self.btn_clear_dates.clicked.connect(self._on_clear_dates)
         self.register_table.doubleClicked.connect(self._on_row_double_clicked)
+        self.register_table.selectionModel().selectionChanged.connect(
+            self._on_selection_changed
+        )
 
         # New/Edit/Delete need the transaction editor, which is not built
         # yet; keep the buttons visible but disabled until then.
@@ -167,8 +384,7 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
         """Re-query the register for the selected account and date range."""
         start_date = self._date_value(self.date_from)
         end_date = self._date_value(self.date_to)
-
-        self._expanded.clear()
+        selected_id = self._selected_transaction_id
 
         with self.session_factory() as session:
             account = None
@@ -207,9 +423,6 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
                     row_balance += transaction.amount
                 rows.append(self._row_display(transaction, row_balance))
 
-        self._rows = rows
-        self.register_table.setColumnHidden(COL_BALANCE, account is None)
-
         if account is not None:
             self.account_title.setText(account.name)
             self._set_caption("Today's Balance")
@@ -218,7 +431,14 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
             self._set_caption("Net Worth")
         self.balance_value.setText(format_money(header_balance))
 
-        self._render()
+        self._refreshing = True
+        try:
+            self.register_model.set_rows(rows)
+            self.register_table.setColumnHidden(COL_BALANCE, account is None)
+            self._update_count()
+            self._select_transaction(selected_id)
+        finally:
+            self._refreshing = False
 
     def _set_caption(self, text: str) -> None:
         self.balance_caption.setText(text)
@@ -334,93 +554,37 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
         return item, widget
 
     # ------------------------------------------------------------------
-    # Table rendering
+    # Selection
     # ------------------------------------------------------------------
 
-    def _render(self) -> None:
-        """
-        Rebuild the table from the cached rows.
-
-        Applies the type filter and the current split expansion state without
-        re-querying the database.
-        """
-        table = self.register_table
-        table.setRowCount(0)
-
-        # Stored oldest-first (query order, balance running forward);
-        # displayed newest-first, Quicken-style.
-        visible = [row for row in reversed(self._rows) if self._matches_type(row)]
-        table_row = 0
-        for row in visible:
-            self._insert_transaction_row(row, table_row)
-            table_row += 1
-            if row.is_split and row.transaction_id in self._expanded:
-                for split in row.splits:
-                    self._insert_split_row(split, table_row)
-                    table_row += 1
-
-        count = len(visible)
-        self.count_label.setText(f"{count} item{'s' if count != 1 else ''}")
-
-    def _insert_transaction_row(self, row: RowDisplay, table_row: int) -> None:
-        table = self.register_table
-        table.insertRow(table_row)
-
-        right = Qt.AlignmentFlag.AlignRight
-        category = f"Split ({len(row.splits)})" if row.is_split else row.category
-
-        cells = [
-            self._item(format_date(row.date), data=row.transaction_id),
-            self._item(row.payee),
-            self._item(category),
-            self._item(format_amount(row.amount), align=right),
-            self._item(
-                "" if row.balance is None else format_amount(row.balance),
-                align=right,
-            ),
-            self._item(row.notes),
-        ]
-        for column, item in enumerate(cells):
-            table.setItem(table_row, column, item)
-
-    def _insert_split_row(self, split: SplitDisplay, table_row: int) -> None:
-        table = self.register_table
-        table.insertRow(table_row)
-
-        for column in (COL_DATE, COL_PAYEE, COL_BALANCE, COL_NOTES):
-            table.setItem(table_row, column, self._item("", background=SPLIT_ROW_COLOR))
-        table.setItem(
-            table_row,
-            COL_CATEGORY,
-            self._item(f"  {split.category}", background=SPLIT_ROW_COLOR),
-        )
-        table.setItem(
-            table_row,
-            COL_AMOUNT,
-            self._item(
-                format_amount(split.amount),
-                align=Qt.AlignmentFlag.AlignRight,
-                background=SPLIT_ROW_COLOR,
-            ),
+    def _on_selection_changed(self) -> None:
+        if self._refreshing:
+            return
+        indexes = self.register_table.selectionModel().selectedRows()
+        self._selected_transaction_id = (
+            self.register_model.transaction_id_at(indexes[0].row()) if indexes else None
         )
 
-    @staticmethod
-    def _item(
-        text: str,
-        *,
-        align: int | None = None,
-        data: object | None = None,
-        background: QColor | None = None,
-    ) -> QTableWidgetItem:
-        item = QTableWidgetItem(text)
-        item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-        if align is not None:
-            item.setTextAlignment(align)
-        if data is not None:
-            item.setData(Qt.ItemDataRole.UserRole, data)
-        if background is not None:
-            item.setBackground(background)
-        return item
+    def _select_transaction(self, transaction_id: uuid.UUID | None) -> None:
+        """Restore the selection on the row owning this transaction, if any."""
+        selection = self.register_table.selectionModel()
+        selection.clearSelection()
+        if transaction_id is None:
+            self._selected_transaction_id = None
+            return
+        model = self.register_model
+        for row in range(model.rowCount()):
+            if model.transaction_id_at(row) == transaction_id:
+                # selectRow (not a raw selectionModel().select) applies the
+                # view's SelectRows behavior: a single-index select would
+                # highlight only the Date cell, and selectedRows() would not
+                # see the row as selected.
+                self.register_table.selectRow(row)
+                self._selected_transaction_id = transaction_id
+                return
+        # The transaction is not visible (e.g. its account is no longer
+        # selected): keep the tracked id in sync with the visible selection.
+        self._selected_transaction_id = None
 
     # ------------------------------------------------------------------
     # Signals
@@ -447,25 +611,16 @@ class RegisterWindow(Ui_MainWindow, QMainWindow):
         self.date_from.setDate(_ANY_DATE)
         self.date_to.setDate(_ANY_DATE)
 
+    def _on_type_changed(self, _index: int) -> None:
+        self.register_model.set_type_mode(self.type_combo.currentIndex())
+        self._update_count()
+
     def _on_row_double_clicked(self, index: QModelIndex) -> None:
-        table_item = self.register_table.item(index.row(), COL_DATE)
-        transaction_id = (
-            table_item.data(Qt.ItemDataRole.UserRole) if table_item else None
-        )
-        if not isinstance(transaction_id, uuid.UUID):
+        transaction_id = self.register_model.transaction_id_at(index.row())
+        if transaction_id is None:
             return
+        self.register_model.toggle_expansion(transaction_id)
 
-        if transaction_id in self._expanded:
-            self._expanded.discard(transaction_id)
-        else:
-            self._expanded.add(transaction_id)
-
-        self._render()
-
-    def _matches_type(self, row: RowDisplay) -> bool:
-        mode = self.type_combo.currentIndex()
-        if mode == TYPE_INCOME:
-            return row.amount > 0
-        if mode == TYPE_EXPENSE:
-            return row.amount < 0
-        return True
+    def _update_count(self) -> None:
+        count = self.register_model.transaction_count()
+        self.count_label.setText(f"{count} item{'s' if count != 1 else ''}")

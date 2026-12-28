@@ -18,8 +18,7 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
 from PySide6.QtWidgets import (QApplication, QComboBox, QDateEdit, QFrame,
     QHBoxLayout, QHeaderView, QLabel, QListWidget,
     QListWidgetItem, QMainWindow, QPushButton, QSizePolicy,
-    QSpacerItem, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget)
+    QSpacerItem, QTableView, QVBoxLayout, QWidget)
 
 class Ui_MainWindow(object):
     def setupUi(self, main_window):
@@ -170,7 +169,7 @@ class Ui_MainWindow(object):
 
         self.register_layout.addLayout(self.filter_layout)
 
-        self.register_table = QTableWidget(self.register_panel)
+        self.register_table = QTableView(self.register_panel)
         self.register_table.setObjectName(u"register_table")
 
         self.register_layout.addWidget(self.register_table)

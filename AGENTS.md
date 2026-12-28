@@ -47,8 +47,9 @@ src/meyno/
 ├── database/       # base.py (Declarative Base), connection.py (engine), models.py (ORM)
 ├── exceptions/     # per-entity exception classes (not-found, conflict, cascade rules)
 ├── schemas/        # Pydantic schemas (transaction.py only, so far)
-├── gui/            # PySide6: register.py (window logic), app.py (main), formatting.py (pure helpers),
-│                   #          register.ui (Designer layout) + generated ui_register.py
+├── gui/            # PySide6: register.py (RegisterModel + window logic), app.py (main),
+│                   #          formatting.py (pure helpers), register.ui (Designer layout) +
+│                   #          generated ui_register.py
 └── utils.py
 tests/              # mirrors src/: application/, controller/, database/, schemas/, gui/ + conftest.py
 ```
@@ -84,6 +85,18 @@ The update schemas in `schemas/transaction.py` distinguish "omitted" from
 - `RegisterWindow` (register.py) takes a `session_factory` callable so tests
   can inject an in-memory session; all logic calls the controller layer —
   never the ORM directly from the view.
+- **Model/view register table**: the transaction table is a `QTableView`
+  (in the `.ui`) attached in code to `RegisterModel(QAbstractTableModel)` —
+  never a `QTableWidget`. The model owns display state: type filter, split
+  expansion, newest-first ordering, pre-formatted 6-cell rows (`DisplayRow`
+  over raw flattened `RowDisplay`, oldest-first, no ORM refs); it rebuilds
+  via `beginResetModel`/`endResetModel` and exposes `transaction_id_at(row)`
+  (None on split lines) and `transaction_count()` (split lines not counted).
+  Split lines are non-selectable via `flags()`, so a selection always maps to
+  a real transaction. The window keeps DB access, sidebar/header chrome, and
+  selection; `refresh_register()` sets a `_refreshing` flag around
+  `set_rows`/`_select_transaction` because a model reset fires
+  `selectionChanged`, which would otherwise clobber the id being restored.
 - `app.py` is the real-world wiring: `RegisterWindow(session_factory=SessionLocal)`
   (the on-disk DB). The GUI trusts `meyno.db` to be migrated — a fresh clone
   must run `uv run alembic upgrade head` before `uv run meyno`.
@@ -93,6 +106,17 @@ The update schemas in `schemas/transaction.py` distinguish "omitted" from
   widget); `QDate` cannot go below 1752-09-14, so the "Any" date sentinel is
   `QDate(1900, 1, 1)` set as `minimumDate` with `specialValueText` — PySide6
   exposes neither `setSpecialValueTime` nor `setMinimumSpecialValue`.
+- PySide6 6.12 class locations differ from the Qt docs: `QAbstractTableModel`,
+  `QAbstractItemModel`, `QItemSelectionModel` (and `QModelIndex`, `QObject`)
+  are imported from **`PySide6.QtCore`**, not QtWidgets/QtGui.
+- `headerData(section, orientation, role)` **must accept `role`**: PySide6's
+  C++ dispatch always passes it, and a 2-arg override crashes the view with a
+  misleading TypeError reported at the *caller* (e.g. `columnCount`), not at
+  `headerData`.
+- Programmatic selection must go through the view: `view.selectRow(row)`
+  applies the SelectRows behavior (all columns). A raw
+  `selectionModel().select(index)` picks a single cell, so the row paints
+  half-selected and `selectedRows()` doesn't see it as selected.
 - Offscreen render recipe for visual checks: `QT_QPA_PLATFORM=offscreen`,
   `show(); resize(); processEvents()` — and crucially run `processEvents()`
   **after** any selection/state change and **before** `grab()`, or the paint
@@ -112,6 +136,9 @@ The update schemas in `schemas/transaction.py` distinguish "omitted" from
   Qt platform. Never construct a Qt widget before a `QApplication` exists
   (hard abort, exit 134); prefer the `qtbot`-managed app. `qtbot.addWidget`
   in pytest-qt 4.x returns `None` — call it for side effect only.
+  `test_register_model.py` tests `RegisterModel` without the window (plain
+  `qtbot` fixture for the app, rows built from `RowDisplay` literals) — keep
+  model tests there, window tests in `test_register_window.py`.
 
 ## Git
 
