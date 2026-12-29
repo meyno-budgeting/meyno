@@ -21,6 +21,7 @@ nox                                    # test on Python 3.14 (3.15 allowed but u
 uv run alembic upgrade head            # apply migrations
 uv run alembic revision --autogenerate -m "describe change"  # new migration
 uv run meyno                       # launch the GUI (reads <repo root>/meyno.db)
+uv run python scripts/seed_demo_data.py  # seed the on-disk DB with demo data for manual GUI testing
 uv run pyside6-uic src/meyno/gui/register.ui -o src/meyno/gui/ui_register.py  # regenerate UI after editing the .ui
 ```
 
